@@ -66,6 +66,7 @@ function renderNeeds() {
       needsNow.needs.forEach(function (x) {
         out.push('<div class="card over"><div class="t">' + kEsc(x.title) + '</div>' +
           (x.detail ? '<div class="d">' + kEsc(x.detail) + '</div>' : '') +
+          (x.d ? '<button class="btn" data-n="' + kEsc(x.d) + '">登録しない（済にする）</button>' : '') +
           (x.url ? '<a class="btn sub" href="' + kEsc(x.url) + '" target="_blank" rel="noopener">' + kEsc(x.urlText) + '</a>' : '') + '</div>');
       });
     } else if (!needsNow.stale) {
@@ -137,6 +138,32 @@ function ask(dk, d) {
       }).catch(kError);
     };
 }
+// 要対応の「登録しない（済にする）」（カード通知・EC注文。type=needsdone。2026-12-19e）：行と書く内容を見せる → ボタンで書く
+function showNeedsDone(nk) {
+  view = 'done';
+  setTitle('登録しないで済にしますか');
+  kShow('<p class="loading">読み込んでいます…</p>');
+  kApi({ type: 'needsdone', format: 'json', k: nk }).then(function (d) {
+    if (!d.found) return needsNotFound();
+    kShow(card({ title: d.title, detail: d.detail }, 'over', false) + '<p>' + kEsc(d.what) + '</p>' +
+      '<button class="btn" id="go">登録しない（済にする）</button>' + backBtn() +
+      '<p class="note">カードタブに入れる（レシート・メールから登録する）なら、ここでは押さない。やめるときはこの画面を閉じるだけでよい（何も書き換えていません）。</p>');
+    document.getElementById('go').onclick = function () {
+      this.disabled = true; this.textContent = '書き換えています…';
+      kApi({ type: 'needsdone', format: 'json', action: 'confirm', k: nk }).then(function (r) {
+        if (!r.found) return needsNotFound();
+        setTitle('済にしました');
+        try { localStorage.removeItem(NEEDS_NAME); } catch (e) {}
+        kShow(card({ title: r.title, detail: r.detail }, 'over', false) +
+          '<div class="ok">' + (r.kind === 'ec' ? 'EC注文タブのカード' : 'カード通知タブの対応') + 'を「済」にしました。明日の朝のメールからは消えます。</div>' + backBtn());
+      }).catch(kError);
+    };
+  }).catch(kError);
+}
+function needsNotFound() {
+  setTitle('見つかりません');
+  kShow('<p>もう要対応ではないようです（登録済み・済になった、または行が消えた）。一覧で確かめてください。</p>' + backBtn());
+}
 function notFound() {
   setTitle('見つかりません');
   kShow('<p>もう済になっているか、行が書き換わった・消えたようです。一覧で確かめてください。</p>' + backBtn());
@@ -145,7 +172,9 @@ function backBtn() { return listKey ? '<button class="btn sub" onclick="showList
 
 document.addEventListener('click', function (e) {
   var b = e.target.closest && e.target.closest('button[data-d]');
-  if (b) showDone(b.getAttribute('data-d'));
+  if (b) return showDone(b.getAttribute('data-d'));
+  var n = e.target.closest && e.target.closest('button[data-n]');
+  if (n) showNeedsDone(n.getAttribute('data-n'));
 });
 
-if (h.d) showDone(h.d); else showList();
+if (h.d) showDone(h.d); else if (h.n) showNeedsDone(h.n); else showList();
