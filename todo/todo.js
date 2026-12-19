@@ -1,6 +1,10 @@
 // TODO の一覧・済にする（データは日別支出の type=todolist・type=tododone&format=json）。
 // 一覧の鍵 k はメールのリンク（#k=…）で受け取り、この端末に覚える。#d=… は「済にする」の行の鍵（その1行だけ済にできる）。
 var LIST_KEY_NAME = 'kakei_todo_k';
+// 前に読んだ一覧（開いたらまずこれを出し、新しい内容が届いたら差し替える。Apps Script の応答に数秒かかるため。2026-12-19c）
+var LAST_NAME = 'kakei_todo_last';
+var view = '';   // 今の画面（list・done）。届いた一覧は一覧の画面のときだけ出す
+var items = {};   // 済にするの鍵 → 行（一覧から押したときは、行を読み直さずに確認の画面を出す）
 var h = kHash();
 if (h.k) localStorage.setItem(LIST_KEY_NAME, h.k);
 var listKey = localStorage.getItem(LIST_KEY_NAME) || '';
@@ -8,6 +12,7 @@ var listKey = localStorage.getItem(LIST_KEY_NAME) || '';
 function setTitle(t) { document.getElementById('h').textContent = t; document.title = t; }
 
 function card(it, cls, withBtn) {
+  if (it.d) items[it.d] = it;
   return '<div class="card ' + cls + '"><div class="t">' + kEsc(it.title) + '</div>' +
     (it.when ? '<div class="w">' + kEsc(it.when) + '</div>' : '') +
     (it.detail ? '<div class="d">' + kEsc(it.detail) + '</div>' : '') +
@@ -20,9 +25,24 @@ function showList() {
     kShow('<div class="warn">一覧の鍵がこの端末にありません。毎朝のメールの「TODO の一覧を開く」から一度開いてください（この端末に覚えます）。</div>');
     return;
   }
-  kShow('<p class="loading">読み込んでいます…</p>');
+  view = 'list';
+  var last = null;
+  try { last = JSON.parse(localStorage.getItem(LAST_NAME) || 'null'); } catch (e) { last = null; }
+  if (last) render(last, true); else kShow('<p class="loading">読み込んでいます…</p>');
   kApi({ type: 'todolist', k: listKey }).then(function (d) {
-    var out = [];
+    try { localStorage.setItem(LAST_NAME, JSON.stringify(d)); } catch (e) {}
+    if (view === 'list') render(d, false);
+  }).catch(function (err) {
+    if (!last) return kError(err);
+    var s = document.getElementById('stale');
+    if (s) s.textContent = '新しい内容を読めませんでした（' + (err && err.message ? err.message : err) + '）。下は ' + last.at + ' の内容です。';
+  });
+}
+
+function render(d, stale) {
+  items = {};
+    var out = ['<div id="list"></div>'];
+    out.push(stale ? '<p class="loading" id="stale">' + kEsc(d.at) + ' の内容です。新しい内容を読んでいます…</p>' : '');
     (d.notes || []).forEach(function (n) { out.push('<div class="warn">' + kEsc(n) + '</div>'); });
     function sec(title, arr, cls) {
       if (!arr.length) return;
@@ -62,15 +82,20 @@ function showList() {
     out.push('<p class="note">' + kEsc(d.at) + ' の TODO.txt。書き足し・直しは TODO.txt で（<a href="' + kEsc(d.txtUrl) +
       '" target="_blank" rel="noopener">TODO.txt を開く</a>）。</p>');
     kShow(out.join(''));
-  }).catch(kError);
 }
 
 // 済にする：まず行を見せて確かめる（開いただけでは書き換えない）→ ボタンで書き換える
 function showDone(dk) {
+  view = 'done';
   setTitle('この TODO を済にしますか');
+  if (items[dk]) return ask(dk, items[dk]);   // 一覧から：行はもう手元にある（書き換えるときにサーバーでもう一度照らす）
   kShow('<p class="loading">読み込んでいます…</p>');
   kApi({ type: 'tododone', format: 'json', k: dk }).then(function (d) {
     if (!d.found) return notFound();
+    ask(dk, d);
+  }).catch(kError);
+}
+function ask(dk, d) {
     kShow(card(d, 'active', false) + '<button class="btn" id="go">済にする</button>' + backBtn() +
       '<p class="note">やめるときは「TODO の一覧へ」を押すか、この画面を閉じるだけでよい（何も書き換えていません）。</p>');
     document.getElementById('go').onclick = function () {
@@ -78,10 +103,10 @@ function showDone(dk) {
       kApi({ type: 'tododone', format: 'json', action: 'confirm', k: dk }).then(function (r) {
         if (!r.found) return notFound();
         setTitle('済にしました');
+        try { localStorage.removeItem(LAST_NAME); } catch (e) {}   // 前の一覧には済にした行が残っているので使わない
         kShow(card(r, 'active', false) + '<div class="ok">TODO.txt の行頭に「済」を付けました。明日の朝のメールからは消えます。</div>' + backBtn());
       }).catch(kError);
     };
-  }).catch(kError);
 }
 function notFound() {
   setTitle('見つかりません');
