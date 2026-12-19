@@ -119,11 +119,39 @@ function showDone(dk) {
   view = 'done';
   setTitle('この TODO を済にしますか');
   if (items[dk]) return ask(dk, items[dk]);   // 一覧から：行はもう手元にある（書き換えるときにサーバーでもう一度照らす）
+  var cached = lastItem(dk);   // メールから：前に読んだ一覧にあれば、待たずに出す（2026-12-20a。書くときはサーバーで照らす）
+  if (cached) return ask(dk, cached);
   kShow('<p class="loading">読み込んでいます…</p>');
   kApi({ type: 'tododone', format: 'json', k: dk }).then(function (d) {
     if (!d.found) return notFound();
     ask(dk, d);
   }).catch(kError);
+}
+// 前に読んだ一覧（LAST_NAME）の済にできる行：over・today・active・later の中から鍵 dk の行を探す／消す
+function lastLists(d) {
+  var out = [d.over || [], d.today || [], d.active || []];
+  (d.later || []).forEach(function (g) { out.push(g.items || []); });
+  return out;
+}
+function lastItem(dk) {
+  var d = null;
+  try { d = JSON.parse(localStorage.getItem(LAST_NAME) || 'null'); } catch (e) { d = null; }
+  if (!d) return null;
+  var hit = null;
+  lastLists(d).forEach(function (a) { a.forEach(function (it) { if (!hit && it.d === dk) hit = it; }); });
+  return hit;
+}
+function dropLastItem(dk) {
+  try {
+    var d = JSON.parse(localStorage.getItem(LAST_NAME) || 'null');
+    if (!d) return;
+    lastLists(d).forEach(function (a) {
+      for (var i = a.length - 1; i >= 0; i--) if (a[i].d === dk) a.splice(i, 1);
+    });
+    (d.later || []).forEach(function (g) { g.items = g.items || []; });
+    d.later = (d.later || []).filter(function (g) { return g.items.length; });
+    localStorage.setItem(LAST_NAME, JSON.stringify(d));
+  } catch (e) { try { localStorage.removeItem(LAST_NAME); } catch (e2) {} }
 }
 function ask(dk, d) {
     kShow(card(d, 'active', false) + '<button class="btn" id="go">済にする</button>' + backBtn() +
@@ -133,7 +161,7 @@ function ask(dk, d) {
       kApi({ type: 'tododone', format: 'json', action: 'confirm', k: dk }).then(function (r) {
         if (!r.found) return notFound();
         setTitle('済にしました');
-        try { localStorage.removeItem(LAST_NAME); } catch (e) {}   // 前の一覧には済にした行が残っているので使わない
+        dropLastItem(dk);   // 前に読んだ一覧から済にした行だけ消す（前は一覧ごと消していて、次に開くと待たされた。2026-12-20a）
         kShow(card(r, 'active', false) + '<div class="ok">TODO.txt の行頭に「済」を付けました。明日の朝のメールからは消えます。</div>' + backBtn());
       }).catch(kError);
     };
