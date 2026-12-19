@@ -30,9 +30,18 @@ function showList() {
       arr.forEach(function (it) { out.push(card(it, cls, true)); });
     }
     sec('期限切れ', d.over, 'over');
+    var needs = d.needs || [];   // 要対応（各タブ・置き場所。シートを開くボタン。2026-12-19b）
+    if (needs.length) {
+      out.push('<div class="sec">■ 要対応 ' + needs.length + '件</div>');
+      needs.forEach(function (x) {
+        out.push('<div class="card over"><div class="t">' + kEsc(x.title) + '</div>' +
+          (x.detail ? '<div class="d">' + kEsc(x.detail) + '</div>' : '') +
+          (x.url ? '<a class="btn sub" href="' + kEsc(x.url) + '" target="_blank" rel="noopener">' + kEsc(x.urlText) + '</a>' : '') + '</div>');
+      });
+    }
     sec('今日', d.today, 'today');
     sec('期間中', d.active, 'active');
-    if (!d.over.length && !d.today.length && !d.active.length) out.push('<div class="ok">今日・期間中のものはありません</div>');
+    if (!d.over.length && !needs.length && !d.today.length && !d.active.length) out.push('<div class="ok">今日・期間中・要対応のものはありません</div>');
     if (d.later.length) {
       var n = d.later.reduce(function (s, g) { return s + g.items.length; }, 0);
       out.push('<div class="sec">■ これから ' + n + '件</div>');
