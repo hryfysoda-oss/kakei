@@ -3,7 +3,8 @@
 var LIST_KEY_NAME = 'kakei_todo_k';
 // 前に読んだ一覧（開いたらまずこれを出し、新しい内容が届いたら差し替える。Apps Script の応答に数秒かかるため。2026-12-19c）
 var LAST_NAME = 'kakei_todo_last';
-var NEEDS_NAME = 'kakei_todo_needs';   // 要対応は別に取る（type=todoneeds。一覧と同時に呼んで、届いたら差し込む。2026-12-19d）
+var NEEDS_NAME = 'kakei_todo_needs';   // 要対応は別に取る（type=todoneeds。一覧と同時に呼んで、届いたら差し込む。2026-12-19d）。
+                                       // 前に読んだ要対応は出さない（対応すると変わるので紛らわしい。2026-12-20f ユーザー）。名前は消すときだけ使う
 var needsNow = null;                   // 今出している要対応 { needs, notes, stale }
 var view = '';   // 今の画面（list・done）。届いた一覧は一覧の画面のときだけ出す
 var items = {};   // 済にするの鍵 → 行（一覧から押したときは、行を読み直さずに確認の画面を出す）
@@ -28,28 +29,33 @@ function showList() {
     return;
   }
   view = 'list';
-  var last = null, lastNeeds = null;
+  var last = null;
   try { last = JSON.parse(localStorage.getItem(LAST_NAME) || 'null'); } catch (e) { last = null; }
-  try { lastNeeds = JSON.parse(localStorage.getItem(NEEDS_NAME) || 'null'); } catch (e) { lastNeeds = null; }
-  needsNow = lastNeeds ? { needs: lastNeeds.needs || [], notes: lastNeeds.notes || [], stale: true } : null;
-  if (last) render(last, true); else kShow('<p class="loading">読み込んでいます…</p>');
+  // 前に読んだ一覧は、同じ日に読んだものだけ出す（日が変わると今日・期限切れの欄が入れ替わるため。2026-12-20f ユーザー）
+  if (last && !sameDay(last.at)) last = null;
+  needsNow = null;   // 要対応は届くまで読み込み中の枠
+  try { localStorage.removeItem(NEEDS_NAME); } catch (e) {}
+  if (last) render(last, true); else kShow('<p class="loading">読み込んでいます（数秒かかります）</p>');
   kApi({ type: 'todolist', k: listKey, needs: '0' }).then(function (d) {
     try { localStorage.setItem(LAST_NAME, JSON.stringify(d)); } catch (e) {}
     if (view === 'list') render(d, false);
   }).catch(function (err) {
     if (!last) return kError(err);
     var s = document.getElementById('stale');
-    if (s) s.textContent = '新しい内容を読めませんでした（' + (err && err.message ? err.message : err) + '）。下は ' + last.at + ' の内容です。';
+    if (s) { s.className = 'warn'; s.textContent = '最新を読めませんでした（' + (err && err.message ? err.message : err) + '）。下は ' + last.at + ' の内容です。'; }
   });
   kApi({ type: 'todoneeds', k: listKey }).then(function (n) {
-    try { localStorage.setItem(NEEDS_NAME, JSON.stringify(n)); } catch (e) {}
     needsNow = { needs: n.needs || [], notes: n.notes || [], stale: false };
     if (view === 'list') renderNeeds();
   }).catch(function (err) {
-    needsNow = { needs: needsNow ? needsNow.needs : [], notes: ['要対応を読めませんでした（' + (err && err.message ? err.message : err) + '）'],
-                 stale: !!needsNow };
+    needsNow = { needs: [], notes: ['要対応を読めませんでした（' + (err && err.message ? err.message : err) + '）。「読み込み直す」で'], stale: false };
     if (view === 'list') renderNeeds();
   });
+}
+// d.at（サーバーの「M/d HH:mm」）が、この端末の今日か
+function sameDay(at) {
+  var now = new Date();
+  return String(at || '').split(' ')[0] === (now.getMonth() + 1) + '/' + now.getDate();
 }
 
 // 要対応の欄（#needs）だけを書き換える（一覧を描き直すと読んでいる位置が飛ぶため）
@@ -58,7 +64,7 @@ function renderNeeds() {
   if (!el) return;
   var out = [];
   if (!needsNow) {
-    out.push('<p class="loading">要対応を読んでいます…</p>');
+    out.push('<p class="loading">要対応を読み込んでいます（数秒かかります）</p>');
   } else {
     needsNow.notes.forEach(function (n) { out.push('<div class="warn">' + kEsc(n) + '</div>'); });
     if (needsNow.needs.length) {
@@ -79,7 +85,7 @@ function renderNeeds() {
 function render(d, stale) {
   items = {};
     var out = ['<div id="list"></div>'];
-    out.push(stale ? '<p class="loading" id="stale">' + kEsc(d.at) + ' の内容です。新しい内容を読んでいます…</p>' : '');
+    out.push(stale ? '<p class="loading" id="stale">最新を読み込んでいます（下は ' + kEsc(d.at) + ' に読んだ内容）</p>' : '');
     (d.notes || []).forEach(function (n) { out.push('<div class="warn">' + kEsc(n) + '</div>'); });
     function sec(title, arr, cls) {
       if (!arr.length) return;
@@ -123,7 +129,7 @@ function showDone(dk) {
   if (cached) return ask(dk, cached);
   var li = linkInfo('d', dk);   // メールのリンクが画面に出す文を持っていれば、それで出す（2026-12-20c）
   if (li && li.t) return ask(dk, { title: li.t, detail: li.x || '', when: li.w || '' });
-  kShow('<p class="loading">読み込んでいます…</p>');
+  kShow('<p class="loading">読み込んでいます（数秒かかります）</p>');
   kApi({ type: 'tododone', format: 'json', k: dk }).then(function (d) {
     if (!d.found) return notFound();
     ask(dk, d);
@@ -190,7 +196,7 @@ function showNeedsDone(nk) {
       what: info.act === 'fill' ? bankFillWhat(info.form) : '確かめたものとして、銀行の SBI通知タブの対応を「済」にします。' });
   }
   setTitle('読み込んでいます');
-  kShow('<p class="loading">読み込んでいます…</p>');
+  kShow('<p class="loading">読み込んでいます（数秒かかります）</p>');
   var q = { type: 'needsdone', format: 'json', k: nk };
   if (s) q.s = s;   // 探す場所（c カード通知・e EC注文・b 銀行）
   kApi(q).then(function (d) {

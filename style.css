@@ -28,7 +28,11 @@ summary { background: #fff; border-radius: 12px; padding: 14px 16px; font-weight
 .rows td { padding: 6px 4px; border-bottom: 1px solid #eee; vertical-align: top; }
 .rows td.n { text-align: right; white-space: nowrap; }
 .rows .c { color: #5f6368; font-size: 12px; }
-.loading { color: #5f6368; margin: 24px 4px; }
+.loading { display: flex; align-items: center; gap: 10px; background: #e8f0fe; color: #174ea6; border-radius: 10px;
+  padding: 12px 14px; margin: 12px 0; font-size: 15px; font-weight: bold; }
+.loading::before { content: ''; flex: none; width: 18px; height: 18px; border: 3px solid #aecbfa; border-top-color: #1a73e8;
+  border-radius: 50%; animation: kspin .8s linear infinite; }   /* 回るマーク（2026-12-20f） */
+@keyframes kspin { to { transform: rotate(360deg); } }
 
 /* 入力欄（銀行の摘要と金額。2026-12-19g） */
 label.f { display: block; margin: 12px 0 0; font-size: 14px; color: #3c4043; }
