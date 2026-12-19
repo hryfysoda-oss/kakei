@@ -146,6 +146,7 @@ function showNeedsDone(nk) {
   kApi({ type: 'needsdone', format: 'json', k: nk }).then(function (d) {
     if (!d.found) return needsNotFound();
     if (d.kind === 'bank') return showBankDone(nk, d);
+    if (d.reg) return showRegister(nk, d);
     setTitle('登録しないで済にしますか');
     kShow(card({ title: d.title, detail: d.detail }, 'over', false) + '<p>' + kEsc(d.what) + '</p>' +
       '<button class="btn" id="go">登録しない（済にする）</button>' + backBtn() +
@@ -161,6 +162,33 @@ function showNeedsDone(nk) {
       }).catch(kError);
     };
   }).catch(kError);
+}
+// カードの利用通知だけで登録してよい店（日別支出 notify_reg.js。2026-12-19j）：［外食として登録］か［登録しない（済にする）］
+function showRegister(nk, d) {
+  setTitle('通知から登録しますか');
+  kShow(card({ title: d.title, detail: d.detail }, 'over', false) + '<p>' + kEsc(d.reg.what) + '</p><div id="err"></div>' +
+    '<button class="btn" id="reg">' + kEsc(d.reg.btn) + '</button>' +
+    '<button class="btn sub" id="skip">登録しない（済にする）</button>' + backBtn() +
+    '<p class="note">書く前に、カード・現金タブに同じ日・同じ金額の行が無いか確かめます（あれば何も書かない）。' +
+    'レシートでも登録するなら、ここでは押さない。やめるときはこの画面を閉じるだけでよい（何も書き換えていません）。</p>');
+  function go(action, btn, busy) {
+    document.getElementById('reg').disabled = document.getElementById('skip').disabled = true;
+    var label = btn.textContent; btn.textContent = busy;
+    kApi({ type: 'needsdone', format: 'json', action: action, k: nk }).then(function (r) {
+      if (!r.found) return needsNotFound();
+      try { localStorage.removeItem(NEEDS_NAME); } catch (e) {}
+      setTitle(action === 'register' ? '登録しました' : '済にしました');
+      kShow(card({ title: r.title, detail: r.detail }, 'over', false) + '<div class="ok">' +
+        (action === 'register' ? '明細タブとカードタブに1行ずつ入れました。取り消すときは PC の Claude に（取込と同じ「直前の1回を取り消す」）。'
+                               : 'カード通知タブの対応を「済」にしました。明日の朝のメールからは消えます。') + '</div>' + backBtn());
+    }).catch(function (err) {   // 書けなかった：理由を出して、もう一度押せるように
+      document.getElementById('reg').disabled = document.getElementById('skip').disabled = false;
+      btn.textContent = label;
+      document.getElementById('err').innerHTML = '<div class="warn">' + kEsc(err && err.message ? err.message : err) + '</div>';
+    });
+  }
+  document.getElementById('reg').onclick = function () { go('register', this, '登録しています…'); };
+  document.getElementById('skip').onclick = function () { go('confirm', this, '書き換えています…'); };
 }
 function needsNotFound() {
   setTitle('見つかりません');
@@ -194,6 +222,11 @@ function showBankDone(nk, d) {
     '<div id="err"></div><button class="btn" id="go">' + (fill ? '書く' : '確かめた（済にする）') + '</button>' + backBtn() +
     '<p class="note">' + (fill ? '書く前に、もう一度シートの行を照らします（変わっていれば何も書かない）。' : '') +
     'やめるときはこの画面を閉じるだけでよい（何も書き換えていません）。</p>');
+  // ATM の明細票から作ったリンク（レシート登録\atm_slip.py。#n=…&a=金額。2026-12-19j）：金額を入れておく。摘要は手で（ユーザー決定）
+  if (fill && h.n === nk && /^\d{1,9}$/.test(h.a || '')) {
+    document.getElementById('amount').value = Number(h.a).toLocaleString();
+    document.getElementById('err').innerHTML = '<div class="ok">金額は ATM の明細票から入れました（残高も確かめ済み）。摘要を入れて［書く］。</div>';
+  }
   document.getElementById('go').onclick = function () {
     var q = { type: 'needsdone', format: 'json', action: 'confirm', k: nk };
     if (fill) {
