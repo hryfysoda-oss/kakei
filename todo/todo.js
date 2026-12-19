@@ -66,7 +66,7 @@ function renderNeeds() {
       needsNow.needs.forEach(function (x) {
         out.push('<div class="card over"><div class="t">' + kEsc(x.title) + '</div>' +
           (x.detail ? '<div class="d">' + kEsc(x.detail) + '</div>' : '') +
-          (x.d ? '<button class="btn" data-n="' + kEsc(x.d) + '">登録しない（済にする）</button>' : '') +
+          (x.d ? '<button class="btn" data-n="' + kEsc(x.d) + '">' + kEsc(x.btn || '登録しない（済にする）') + '</button>' : '') +
           (x.url ? '<a class="btn sub" href="' + kEsc(x.url) + '" target="_blank" rel="noopener">' + kEsc(x.urlText) + '</a>' : '') + '</div>');
       });
     } else if (!needsNow.stale) {
@@ -141,10 +141,12 @@ function ask(dk, d) {
 // 要対応の「登録しない（済にする）」（カード通知・EC注文。type=needsdone。2026-12-19e）：行と書く内容を見せる → ボタンで書く
 function showNeedsDone(nk) {
   view = 'done';
-  setTitle('登録しないで済にしますか');
+  setTitle('読み込んでいます');
   kShow('<p class="loading">読み込んでいます…</p>');
   kApi({ type: 'needsdone', format: 'json', k: nk }).then(function (d) {
     if (!d.found) return needsNotFound();
+    if (d.kind === 'bank') return showBankDone(nk, d);
+    setTitle('登録しないで済にしますか');
     kShow(card({ title: d.title, detail: d.detail }, 'over', false) + '<p>' + kEsc(d.what) + '</p>' +
       '<button class="btn" id="go">登録しない（済にする）</button>' + backBtn() +
       '<p class="note">カードタブに入れる（レシート・メールから登録する）なら、ここでは押さない。やめるときはこの画面を閉じるだけでよい（何も書き換えていません）。</p>');
@@ -178,3 +180,42 @@ document.addEventListener('click', function (e) {
 });
 
 if (h.d) showDone(h.d); else if (h.n) showNeedsDone(h.n); else showList();
+
+// 銀行 SBI通知の要対応（2026-12-19g）：done＝確かめた（済にする）、fill＝仮の摘要の行に摘要と金額を書く。書くのは銀行の Web アプリ
+function showBankDone(nk, d) {
+  var fill = d.act === 'fill' && d.form;
+  setTitle(fill ? '摘要と金額を書く' : '確かめたら済にする');
+  var f = '';
+  if (fill) {
+    f = '<label class="f">摘要（例：○○ より振込、ATM 現金の引き出し）<input id="desc" type="text" maxlength="100" autocomplete="off"></label>' +
+        '<label class="f">' + kEsc(d.form.side) + 'の金額（円）<input id="amount" type="text" inputmode="numeric" pattern="[0-9,]*" autocomplete="off"></label>';
+  }
+  kShow(card({ title: d.title, detail: d.detail }, 'over', false) + '<p>' + kEsc(d.what) + '</p>' + f +
+    '<div id="err"></div><button class="btn" id="go">' + (fill ? '書く' : '確かめた（済にする）') + '</button>' + backBtn() +
+    '<p class="note">' + (fill ? '書く前に、もう一度シートの行を照らします（変わっていれば何も書かない）。' : '') +
+    'やめるときはこの画面を閉じるだけでよい（何も書き換えていません）。</p>');
+  document.getElementById('go').onclick = function () {
+    var q = { type: 'needsdone', format: 'json', action: 'confirm', k: nk };
+    if (fill) {
+      q.desc = document.getElementById('desc').value.trim();
+      q.amount = document.getElementById('amount').value.replace(/[,，\s円]/g, '');
+      if (!q.desc || !/^[0-9]+$/.test(q.amount) || Number(q.amount) <= 0) {
+        document.getElementById('err').innerHTML = '<div class="warn">摘要と金額（1以上の数字）を入れてください</div>';
+        return;
+      }
+    }
+    var btn = this; btn.disabled = true; btn.textContent = '書いています…';
+    kApi(q).then(function (r) {
+      if (!r.found) return needsNotFound();
+      setTitle(fill ? '書きました' : '済にしました');
+      try { localStorage.removeItem(NEEDS_NAME); } catch (e) {}
+      var msg = fill ? d.form.sheet + ' タブ ' + d.form.date + ' の行に「' + r.wrote.desc + '」' + r.wrote.side + ' ' +
+                       Number(r.wrote.amount).toLocaleString() + '円 を書きました。SBI通知の対応は「' + (r.wrote.state || '') + '」です。'
+                     : '銀行の SBI通知タブの対応を「済」にしました。明日の朝のメールからは消えます。';
+      kShow(card({ title: r.title, detail: r.detail }, 'over', false) + '<div class="ok">' + kEsc(msg) + '</div>' + backBtn());
+    }).catch(function (err) {   // 書けなかった：入力は残して、理由を出す
+      btn.disabled = false; btn.textContent = fill ? '書く' : '確かめた（済にする）';
+      document.getElementById('err').innerHTML = '<div class="warn">' + kEsc(err && err.message ? err.message : err) + '</div>';
+    });
+  };
+}
