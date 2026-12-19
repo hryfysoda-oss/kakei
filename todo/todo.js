@@ -198,7 +198,9 @@ function showBankDone(nk, d) {
     var q = { type: 'needsdone', format: 'json', action: 'confirm', k: nk };
     if (fill) {
       q.desc = document.getElementById('desc').value.trim();
-      q.amount = document.getElementById('amount').value.replace(/[,，\s円]/g, '');
+      // 全角の数字（スマホの日本語入力）は半角に（2026-12-19i）
+      q.amount = document.getElementById('amount').value.replace(/[０-９]/g, function (c) { return String.fromCharCode(c.charCodeAt(0) - 0xFEE0); })
+        .replace(/[,，\s円]/g, '');
       if (!q.desc || !/^[0-9]+$/.test(q.amount) || Number(q.amount) <= 0) {
         document.getElementById('err').innerHTML = '<div class="warn">摘要と金額（1以上の数字）を入れてください</div>';
         return;
