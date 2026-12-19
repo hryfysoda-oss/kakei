@@ -3,6 +3,8 @@
 var LIST_KEY_NAME = 'kakei_todo_k';
 // 前に読んだ一覧（開いたらまずこれを出し、新しい内容が届いたら差し替える。Apps Script の応答に数秒かかるため。2026-12-19c）
 var LAST_NAME = 'kakei_todo_last';
+var NEEDS_NAME = 'kakei_todo_needs';   // 要対応は別に取る（type=todoneeds。一覧と同時に呼んで、届いたら差し込む。2026-12-19d）
+var needsNow = null;                   // 今出している要対応 { needs, notes, stale }
 var view = '';   // 今の画面（list・done）。届いた一覧は一覧の画面のときだけ出す
 var items = {};   // 済にするの鍵 → 行（一覧から押したときは、行を読み直さずに確認の画面を出す）
 var h = kHash();
@@ -26,10 +28,12 @@ function showList() {
     return;
   }
   view = 'list';
-  var last = null;
+  var last = null, lastNeeds = null;
   try { last = JSON.parse(localStorage.getItem(LAST_NAME) || 'null'); } catch (e) { last = null; }
+  try { lastNeeds = JSON.parse(localStorage.getItem(NEEDS_NAME) || 'null'); } catch (e) { lastNeeds = null; }
+  needsNow = lastNeeds ? { needs: lastNeeds.needs || [], notes: lastNeeds.notes || [], stale: true } : null;
   if (last) render(last, true); else kShow('<p class="loading">読み込んでいます…</p>');
-  kApi({ type: 'todolist', k: listKey }).then(function (d) {
+  kApi({ type: 'todolist', k: listKey, needs: '0' }).then(function (d) {
     try { localStorage.setItem(LAST_NAME, JSON.stringify(d)); } catch (e) {}
     if (view === 'list') render(d, false);
   }).catch(function (err) {
@@ -37,6 +41,38 @@ function showList() {
     var s = document.getElementById('stale');
     if (s) s.textContent = '新しい内容を読めませんでした（' + (err && err.message ? err.message : err) + '）。下は ' + last.at + ' の内容です。';
   });
+  kApi({ type: 'todoneeds', k: listKey }).then(function (n) {
+    try { localStorage.setItem(NEEDS_NAME, JSON.stringify(n)); } catch (e) {}
+    needsNow = { needs: n.needs || [], notes: n.notes || [], stale: false };
+    if (view === 'list') renderNeeds();
+  }).catch(function (err) {
+    needsNow = { needs: needsNow ? needsNow.needs : [], notes: ['要対応を読めませんでした（' + (err && err.message ? err.message : err) + '）'],
+                 stale: !!needsNow };
+    if (view === 'list') renderNeeds();
+  });
+}
+
+// 要対応の欄（#needs）だけを書き換える（一覧を描き直すと読んでいる位置が飛ぶため）
+function renderNeeds() {
+  var el = document.getElementById('needs');
+  if (!el) return;
+  var out = [];
+  if (!needsNow) {
+    out.push('<p class="loading">要対応を読んでいます…</p>');
+  } else {
+    needsNow.notes.forEach(function (n) { out.push('<div class="warn">' + kEsc(n) + '</div>'); });
+    if (needsNow.needs.length) {
+      out.push('<div class="sec">■ 要対応 ' + needsNow.needs.length + '件' + (needsNow.stale ? '（前に読んだもの。読み直しています…）' : '') + '</div>');
+      needsNow.needs.forEach(function (x) {
+        out.push('<div class="card over"><div class="t">' + kEsc(x.title) + '</div>' +
+          (x.detail ? '<div class="d">' + kEsc(x.detail) + '</div>' : '') +
+          (x.url ? '<a class="btn sub" href="' + kEsc(x.url) + '" target="_blank" rel="noopener">' + kEsc(x.urlText) + '</a>' : '') + '</div>');
+      });
+    } else if (!needsNow.stale) {
+      out.push('<p class="note">要対応はありません</p>');
+    }
+  }
+  el.innerHTML = out.join('');
 }
 
 function render(d, stale) {
@@ -50,18 +86,10 @@ function render(d, stale) {
       arr.forEach(function (it) { out.push(card(it, cls, true)); });
     }
     sec('期限切れ', d.over, 'over');
-    var needs = d.needs || [];   // 要対応（各タブ・置き場所。シートを開くボタン。2026-12-19b）
-    if (needs.length) {
-      out.push('<div class="sec">■ 要対応 ' + needs.length + '件</div>');
-      needs.forEach(function (x) {
-        out.push('<div class="card over"><div class="t">' + kEsc(x.title) + '</div>' +
-          (x.detail ? '<div class="d">' + kEsc(x.detail) + '</div>' : '') +
-          (x.url ? '<a class="btn sub" href="' + kEsc(x.url) + '" target="_blank" rel="noopener">' + kEsc(x.urlText) + '</a>' : '') + '</div>');
-      });
-    }
+    out.push('<div id="needs"></div>');   // 要対応（各タブ・置き場所。シートを開くボタン。2026-12-19b。中身は renderNeeds）
     sec('今日', d.today, 'today');
     sec('期間中', d.active, 'active');
-    if (!d.over.length && !needs.length && !d.today.length && !d.active.length) out.push('<div class="ok">今日・期間中・要対応のものはありません</div>');
+    if (!d.over.length && !d.today.length && !d.active.length) out.push('<div class="ok">今日・期間中のものはありません</div>');
     if (d.later.length) {
       var n = d.later.reduce(function (s, g) { return s + g.items.length; }, 0);
       out.push('<div class="sec">■ これから ' + n + '件</div>');
@@ -82,6 +110,7 @@ function render(d, stale) {
     out.push('<p class="note">' + kEsc(d.at) + ' の TODO.txt。書き足し・直しは TODO.txt で（<a href="' + kEsc(d.txtUrl) +
       '" target="_blank" rel="noopener">TODO.txt を開く</a>）。</p>');
     kShow(out.join(''));
+    renderNeeds();
 }
 
 // 済にする：まず行を見せて確かめる（開いただけでは書き換えない）→ ボタンで書き換える
