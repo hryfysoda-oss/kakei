@@ -19,7 +19,8 @@ function kApi(params) {
   var q = Object.keys(params).map(function (k) { return encodeURIComponent(k) + '=' + encodeURIComponent(params[k]); }).join('&');
   return fetch(KAKEI_API + '?' + q, { cache: 'no-store' }).then(function (r) {
     if (!r.ok) throw new Error('通信の失敗（' + r.status + '）');
-    return r.json();
+    // JSON でない応答（Apps Script の時間切れ・エラーの画面）は理由が分かる文に（2026-12-19h）
+    return r.json().catch(function () { throw new Error('応答が読めません（Apps Script が時間切れか、エラーの画面を返しました）。少し待ってもう一度'); });
   }).then(function (d) {
     if (!d || d.ok === false) throw new Error((d && d.error) || '応答が読めません');
     return d;
