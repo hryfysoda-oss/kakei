@@ -121,11 +121,24 @@ function showDone(dk) {
   if (items[dk]) return ask(dk, items[dk]);   // 一覧から：行はもう手元にある（書き換えるときにサーバーでもう一度照らす）
   var cached = lastItem(dk);   // メールから：前に読んだ一覧にあれば、待たずに出す（2026-12-20a。書くときはサーバーで照らす）
   if (cached) return ask(dk, cached);
+  var li = linkInfo('d', dk);   // メールのリンクが画面に出す文を持っていれば、それで出す（2026-12-20c）
+  if (li && li.t) return ask(dk, { title: li.t, detail: li.x || '', when: li.w || '' });
   kShow('<p class="loading">読み込んでいます…</p>');
   kApi({ type: 'tododone', format: 'json', k: dk }).then(function (d) {
     if (!d.found) return notFound();
     ask(dk, d);
   }).catch(kError);
+}
+// メールのリンクの i（行の識別子と画面に出すもの。JSON）。鍵がリンクのもの（name の値が key）のときだけ
+function linkInfo(name, key) {
+  if (h[name] !== key || !h.i) return null;
+  try { return JSON.parse(h.i); } catch (e) { return null; }
+}
+// 要対応の行の i：一覧から押したときは一覧の JSON、メールからはリンク
+function needsInfo(nk) {
+  var hit = null;
+  (needsNow ? needsNow.needs : []).forEach(function (x) { if (!hit && x.d === nk && x.i) hit = x.i; });
+  return hit || linkInfo('n', nk);
 }
 // 前に読んだ一覧（LAST_NAME）の済にできる行：over・today・active・later の中から鍵 dk の行を探す／消す
 function lastLists(d) {
@@ -169,10 +182,20 @@ function ask(dk, d) {
 // 要対応の「登録しない（済にする）」（カード通知・EC注文。type=needsdone。2026-12-19e）：行と書く内容を見せる → ボタンで書く
 function showNeedsDone(nk) {
   view = 'done';
+  // 銀行：一覧・リンクが行の識別子と画面に出すものを持っていれば、Apps Script を呼ばずに出す（2026-12-20c。
+  // まだ要対応か・どの行かは、書くときに銀行の Web アプリがロックの中で確かめる）
+  var info = needsInfo(nk), s = info && info.s ? info.s : '';
+  if (s === 'b' && info.rec && info.kind && (info.act === 'done' || (info.act === 'fill' && info.form && info.form.side))) {
+    return showBankDone(nk, { title: info.t, detail: info.x, act: info.act, form: info.form, rec: info.rec, bankKind: info.kind,
+      what: info.act === 'fill' ? bankFillWhat(info.form) : '確かめたものとして、銀行の SBI通知タブの対応を「済」にします。' });
+  }
   setTitle('読み込んでいます');
   kShow('<p class="loading">読み込んでいます…</p>');
-  kApi({ type: 'needsdone', format: 'json', k: nk }).then(function (d) {
+  var q = { type: 'needsdone', format: 'json', k: nk };
+  if (s) q.s = s;   // 探す場所（c カード通知・e EC注文・b 銀行）
+  kApi(q).then(function (d) {
     if (!d.found) return needsNotFound();
+    d.s = s;
     if (d.kind === 'bank') return showBankDone(nk, d);
     if (d.reg) return showRegister(nk, d);
     setTitle('登録しないで済にしますか');
@@ -181,7 +204,7 @@ function showNeedsDone(nk) {
       '<p class="note">カードタブに入れる（レシート・メールから登録する）なら、ここでは押さない。やめるときはこの画面を閉じるだけでよい（何も書き換えていません）。</p>');
     document.getElementById('go').onclick = function () {
       this.disabled = true; this.textContent = '書き換えています…';
-      kApi({ type: 'needsdone', format: 'json', action: 'confirm', k: nk }).then(function (r) {
+      kApi(needsQ(nk, d, 'confirm')).then(function (r) {
         if (!r.found) return needsNotFound();
         setTitle('済にしました');
         try { localStorage.removeItem(NEEDS_NAME); } catch (e) {}
@@ -202,7 +225,7 @@ function showRegister(nk, d) {
   function go(action, btn, busy) {
     document.getElementById('reg').disabled = document.getElementById('skip').disabled = true;
     var label = btn.textContent; btn.textContent = busy;
-    kApi({ type: 'needsdone', format: 'json', action: action, k: nk }).then(function (r) {
+    kApi(needsQ(nk, d, action)).then(function (r) {
       if (!r.found) return needsNotFound();
       try { localStorage.removeItem(NEEDS_NAME); } catch (e) {}
       setTitle(action === 'register' ? '登録しました' : '済にしました');
@@ -217,6 +240,16 @@ function showRegister(nk, d) {
   }
   document.getElementById('reg').onclick = function () { go('register', this, '登録しています…'); };
   document.getElementById('skip').onclick = function () { go('confirm', this, '書き換えています…'); };
+}
+// needsdone の書く呼び出し（探す場所 s を付ける）
+function needsQ(nk, d, action) {
+  var q = { type: 'needsdone', format: 'json', action: action, k: nk };
+  if (d && d.s) q.s = d.s;
+  return q;
+}
+function bankFillWhat(f) {
+  return f.sheet + ' タブ ' + f.date + ' の「' + f.placeholder + '」の行に、摘要と' + f.side + 'の金額を書きます' +
+    '（通帳・アプリの入出金明細で確かめた値）。書くと SBI通知の要対応は自動で済になります。';
 }
 function needsNotFound() {
   setTitle('見つかりません');
@@ -257,6 +290,8 @@ function showBankDone(nk, d) {
   }
   document.getElementById('go').onclick = function () {
     var q = { type: 'needsdone', format: 'json', action: 'confirm', k: nk };
+    if (d.rec && d.bankKind) { q.s = 'b'; q.rec = d.rec; q.kind = d.bankKind; q.act = d.act; }   // 2026-12-20c
+    if (fill && d.form.side) q.side = d.form.side;
     if (fill) {
       q.desc = document.getElementById('desc').value.trim();
       // 全角の数字（スマホの日本語入力）は半角に（2026-12-19i）
@@ -275,7 +310,7 @@ function showBankDone(nk, d) {
       var msg = fill ? d.form.sheet + ' タブ ' + d.form.date + ' の行に「' + r.wrote.desc + '」' + r.wrote.side + ' ' +
                        Number(r.wrote.amount).toLocaleString() + '円 を書きました。SBI通知の対応は「' + (r.wrote.state || '') + '」です。'
                      : '銀行の SBI通知タブの対応を「済」にしました。明日の朝のメールからは消えます。';
-      kShow(card({ title: r.title, detail: r.detail }, 'over', false) + '<div class="ok">' + kEsc(msg) + '</div>' + backBtn());
+      kShow(card({ title: r.title || d.title, detail: r.detail || d.detail }, 'over', false) + '<div class="ok">' + kEsc(msg) + '</div>' + backBtn());
     }).catch(function (err) {   // 書けなかった：入力は残して、理由を出す
       btn.disabled = false; btn.textContent = fill ? '書く' : '確かめた（済にする）';
       document.getElementById('err').innerHTML = '<div class="warn">' + kEsc(err && err.message ? err.message : err) + '</div>';
