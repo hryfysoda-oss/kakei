@@ -107,7 +107,7 @@ function render(d, stale) {
     }
     if (d.monthly.length) {
       out.push('<details><summary>毎月・隔月のもの（' + d.monthly.length + '件）</summary>' +
-        d.monthly.map(function (it) { return card(it, 'monthly', false); }).join('') + '</details>');
+        d.monthly.map(function (it) { return card(it, 'monthly', true); }).join('') + '</details>');   // 今月分を前もって済に（2026-12-20h）
     }
     if (d.done.length) {
       out.push('<details><summary>済んだもの（' + d.done.length + '件）</summary>' +
@@ -145,6 +145,23 @@ function needsInfo(nk) {
   var hit = null;
   (needsNow ? needsNow.needs : []).forEach(function (x) { if (!hit && x.d === nk && x.i) hit = x.i; });
   return hit || linkInfo('n', nk);
+}
+// 済の取り消し：日付の行は TODO.txt の「済」を外す・毎月の行は今月分の印を消す・灯油は3日を戻す
+function undoDone(dk, r, btn) {
+  btn.disabled = true; btn.textContent = '取り消しています…';
+  kApi({ type: 'tododone', format: 'json', action: 'undo', k: dk }).then(function (u) {
+    if (!u.found) {
+      btn.disabled = false; btn.textContent = '取り消す（押し間違えたとき）';
+      document.getElementById('err').innerHTML = '<div class="warn">取り消せませんでした（TODO.txt の行が書き換わった・消えた）。TODO.txt で直してください。</div>';
+      return;
+    }
+    try { localStorage.removeItem(LAST_NAME); } catch (e) {}   // 一覧は読み直す
+    setTitle('取り消しました');
+    kShow(card(r, 'active', false) + '<div class="ok">取り消しました。元どおり出ます。</div>' + backBtn());
+  }).catch(function (err) {
+    btn.disabled = false; btn.textContent = '取り消す（押し間違えたとき）';
+    document.getElementById('err').innerHTML = '<div class="warn">' + kEsc(err && err.message ? err.message : err) + '</div>';
+  });
 }
 // 前に読んだ一覧（LAST_NAME）の済にできる行：over・today・active・later の中から鍵 dk の行を探す／消す
 function lastLists(d) {
@@ -184,7 +201,9 @@ function ask(dk, d) {
         var msg = r.kind === 'monthly' ? '今月分を済にしました（TODO.txt は書き換えていません。来月また出ます）。'
                 : r.kind === 'kerosene' ? (r.until ? Number(r.until.slice(5, 7)) + '/' + Number(r.until.slice(8)) + ' まで' : '3日間') + 'は出しません。灯油を買って領収証を登録すると、次の目安に変わります。'
                 : 'TODO.txt の行頭に「済」を付けました。明日の朝のメールからは消えます。';   // 2026-12-20g
-        kShow(card(r, 'active', false) + '<div class="ok">' + kEsc(msg) + '</div>' + backBtn());
+        kShow(card(r, 'active', false) + '<div class="ok">' + kEsc(msg) + '</div>' + '<div id="err"></div>' +
+          '<button class="btn sub" id="undo">取り消す（押し間違えたとき）</button>' + backBtn());
+        document.getElementById('undo').onclick = function () { undoDone(dk, r, this); };   // 2026-12-20h
       }).catch(kError);
     };
 }
@@ -194,6 +213,8 @@ function showNeedsDone(nk) {
   // 銀行：一覧・リンクが行の識別子と画面に出すものを持っていれば、Apps Script を呼ばずに出す（2026-12-20c。
   // まだ要対応か・どの行かは、書くときに銀行の Web アプリがロックの中で確かめる）
   var info = needsInfo(nk), s = info && info.s ? info.s : '';
+  if (s === 'm') return showMailDone(nk, info || {});                                  // 対応が要るメール（2026-12-20h）
+  if (s === 'b' && info.act === 'recheck' && info.tab) return showRecheck(nk, info);   // 残高の式の止まり（2026-12-20h）
   if (s === 'b' && info.rec && info.kind && (info.act === 'done' || (info.act === 'fill' && info.form && info.form.side))) {
     return showBankDone(nk, { title: info.t, detail: info.x, act: info.act, form: info.form, rec: info.rec, bankKind: info.kind,
       what: info.act === 'fill' ? bankFillWhat(info.form) : '確かめたものとして、銀行の SBI通知タブの対応を「済」にします。' });
@@ -249,6 +270,45 @@ function showRegister(nk, d) {
   }
   document.getElementById('reg').onclick = function () { go('register', this, '登録しています…'); };
   document.getElementById('skip').onclick = function () { go('confirm', this, '書き換えています…'); };
+}
+// 対応が要るメールの［済にする］（呼ばずに出す。書くときにサーバーが鍵で照らす）
+function showMailDone(nk, info) {
+  setTitle('このメールを済にしますか');
+  kShow(card({ title: info.t, detail: info.x }, 'over', false) + '<p>対応が済んだものとして要対応から外します（メールそのものは変えません）。</p>' +
+    '<div id="err"></div><button class="btn" id="go">済にする</button>' +
+    (info.u ? '<a class="btn sub" href="' + kEsc(info.u) + '" target="_blank" rel="noopener">Gmail で開く</a>' : '') + backBtn() +
+    '<p class="note">やめるときはこの画面を閉じるだけでよい（何も書き換えていません）。</p>');
+  document.getElementById('go').onclick = function () {
+    var btn = this; btn.disabled = true; btn.textContent = '書き換えています…';
+    kApi({ type: 'needsdone', format: 'json', action: 'confirm', k: nk, s: 'm' }).then(function (r) {
+      if (!r.found) return needsNotFound();
+      setTitle('済にしました');
+      kShow(card({ title: info.t, detail: info.x }, 'over', false) + '<div class="ok">要対応から外しました。明日の朝のメールからも消えます。</div>' + backBtn());
+    }).catch(function (err) {
+      btn.disabled = false; btn.textContent = '済にする';
+      document.getElementById('err').innerHTML = '<div class="warn">' + kEsc(err && err.message ? err.message : err) + '</div>';
+    });
+  };
+}
+// 残高の式の止まりの［確かめ直す］：そのタブの止まりだけ見直す（シートは変えない）
+function showRecheck(nk, info) {
+  setTitle('残高の式を確かめ直しますか');
+  kShow(card({ title: info.t, detail: info.x }, 'over', false) +
+    '<p>' + kEsc(info.tab) + ' タブの今の状態で、残高の式の止まりを見直します。シートは変えません（式を写すのは毎日1時）。' +
+    '直っていれば、この要対応は済になります。</p><div id="err"></div><button class="btn" id="go">確かめ直す</button>' + backBtn());
+  document.getElementById('go').onclick = function () {
+    var btn = this; btn.disabled = true; btn.textContent = '確かめています…';
+    kApi({ type: 'needsdone', format: 'json', action: 'confirm', k: nk, s: 'b', act: 'recheck', tab: info.tab }).then(function (r) {
+      var left = r.problems || [];
+      setTitle(left.length ? 'まだ止まっています' : '直っていました');
+      kShow(card({ title: info.t, detail: info.x }, 'over', false) +
+        (left.length ? '<div class="warn">まだ止まっています：<br>' + left.map(kEsc).join('<br>') + '</div>'
+                     : '<div class="ok">止まりはありませんでした。要対応を済にしました（' + (r.solved || 0) + '件）。</div>') + backBtn());
+    }).catch(function (err) {
+      btn.disabled = false; btn.textContent = '確かめ直す';
+      document.getElementById('err').innerHTML = '<div class="warn">' + kEsc(err && err.message ? err.message : err) + '</div>';
+    });
+  };
 }
 // needsdone の書く呼び出し（探す場所 s を付ける）
 function needsQ(nk, d, action) {
