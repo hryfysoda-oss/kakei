@@ -106,7 +106,7 @@ function render(d, stale) {
       });
     }
     if (d.monthly.length) {
-      out.push('<details><summary>毎月・隔月のもの（' + d.monthly.length + '件）</summary>' +
+      out.push('<details><summary>毎月・隔月・毎年のもの（' + d.monthly.length + '件）</summary>' +
         d.monthly.map(function (it) { return card(it, 'monthly', true); }).join('') + '</details>');   // 今月分を前もって済に（2026-12-20h）
     }
     if (d.done.length) {
@@ -199,6 +199,7 @@ function ask(dk, d) {
         setTitle('済にしました');
         dropLastItem(dk);   // 前に読んだ一覧から済にした行だけ消す（前は一覧ごと消していて、次に開くと待たされた。2026-12-20a）
         var msg = r.kind === 'monthly' ? '今月分を済にしました（TODO.txt は書き換えていません。来月また出ます）。'
+                : r.kind === 'yearly' ? '今年の分を済にしました（TODO.txt は書き換えていません。来年また出ます）。'   // 毎年の行（2026-12-21a）
                 : r.kind === 'kerosene' ? (r.until ? Number(r.until.slice(5, 7)) + '/' + Number(r.until.slice(8)) + ' まで' : '3日間') + 'は出しません。灯油を買って領収証を登録すると、次の目安に変わります。'
                 : 'TODO.txt の行頭に「済」を付けました。明日の朝のメールからは消えます。';   // 2026-12-20g
         kShow(card(r, 'active', false) + '<div class="ok">' + kEsc(msg) + '</div>' + '<div id="err"></div>' +
