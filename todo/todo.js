@@ -267,7 +267,8 @@ function showRegForm(nk, d) {
   setTitle(isNew ? '初めての店を登録' : '分類を選んで登録');
   var f = '';
   if (isNew) {
-    f += '<label class="f">登録名（利用先。例：ピザーラ、サンエー うえばる団地店）<input id="shop" type="text" maxlength="40" autocomplete="off" value="' + kEsc(g.shop) + '"></label>' +
+    f += '<label class="f">英字の店名（通知の場所。支店の部分を消すと同じ店のどの支店にも効く。例：SAN-A）<input id="key" type="text" maxlength="60" autocomplete="off" autocapitalize="characters" value="' + kEsc(g.place) + '"></label>' +
+      '<label class="f">登録名（利用先。例：ピザーラ、サンエー うえばる団地店）<input id="shop" type="text" maxlength="40" autocomplete="off" value="' + kEsc(g.shop) + '"></label>' +
       '<div class="f">扱い（次からのこの店の通知）' +
       regRadio('one', 'ワンクリック', '次から確認の画面で1回押すだけで、今回の分類で入れる') +
       regRadio('pick', '選ぶ', '次からも毎回分類を選んで入れる') +
@@ -305,6 +306,8 @@ function showRegForm(nk, d) {
     var q = {}, m = isNew ? mode() : '';
     if (isNew) {
       q.shop = document.getElementById('shop').value.trim(); q.mode = m;
+      q.key = document.getElementById('key').value.replace(/\s+/g, ' ').trim().toUpperCase();
+      if (q.key.length < 3 || String(g.place).toUpperCase().indexOf(q.key) < 0) return regErr('英字の店名は、通知の場所「' + g.place + '」の一部（3文字以上）にしてください');
       if (!q.shop) return regErr('登録名を入れてください');
       if (!m) return regErr('扱い（ワンクリック・選ぶ・レシート）を選んでください');
     }
@@ -333,8 +336,8 @@ function regGo(nk, d, action, extra, btn, busy) {
     try { localStorage.removeItem(NEEDS_NAME); } catch (e) {}
     var msg;
     if (action !== 'register') msg = 'カード通知タブの対応を「済」にしました。明日の朝のメールからは消えます。';
-    else if (!r.registered) msg = '「通知で登録する店」タブに「' + extra.shop + '」をレシートの店として足しました。この店の通知にはもうボタンを出しません（レシート・メールで登録してください）。';
-    else msg = (r.shopAdded ? '「通知で登録する店」タブに「' + r.wrote.shop + '」を足し、' : '') +
+    else if (!r.registered) msg = '「通知で登録する店」タブに「' + extra.shop + '」（英字 ' + r.key + '）をレシートの店として足しました。この店の通知にはもうボタンを出しません（レシート・メールで登録してください）。';
+    else msg = (r.shopAdded ? '「通知で登録する店」タブに「' + r.wrote.shop + '」（英字 ' + r.key + '）を足し、' : '') +
       '明細タブとカードタブに1行ずつ入れました（' + r.wrote.cat1 + '／' + r.wrote.cat2 + '・商品名「' + r.wrote.name + '」' +
       (r.wrote.note ? '・内容「' + r.wrote.note + '」' : '') + '）。取り消すときは PC の Claude に（取込と同じ「直前の1回を取り消す」）。';
     setTitle(action !== 'register' ? '済にしました' : r.registered ? '登録しました' : '表に足しました');
