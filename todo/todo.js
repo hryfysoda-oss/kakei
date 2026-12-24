@@ -245,32 +245,105 @@ function showNeedsDone(nk) {
     };
   }).catch(kError);
 }
-// カードの利用通知だけで登録してよい店（日別支出 notify_reg.js。2026-12-19j）：［外食として登録］か［登録しない（済にする）］
+// カードの利用通知から登録する（日別支出 notify_reg.js。2026-12-19j 外食の店 → 2026-12-25a どの店でも）。d.reg.mode：
+//   one＝ワンクリック（表の分類で［〇〇として登録］。［分類を変えて登録］で選ぶ画面へ）、pick＝分類を選んで登録、
+//   new＝表に無い場所（登録名・扱い・分類を入れて表に足す。扱いがレシートでなければこの通知も入れる）
+var REG_NOTE = '<p class="note">書く前に、カード・現金タブとレシートの案に同じ日・同じ金額の行が無いか確かめます（あれば何も書かない）。' +
+  'レシートでも登録するなら、ここでは押さない。やめるときはこの画面を閉じるだけでよい（何も書き換えていません）。</p>';
 function showRegister(nk, d) {
+  if (d.reg.mode === 'pick' || d.reg.mode === 'new') return showRegForm(nk, d);
   setTitle('通知から登録しますか');
   kShow(card({ title: d.title, detail: d.detail }, 'over', false) + '<p>' + kEsc(d.reg.what) + '</p><div id="err"></div>' +
     '<button class="btn" id="reg">' + kEsc(d.reg.btn) + '</button>' +
-    '<button class="btn sub" id="skip">登録しない（済にする）</button>' + backBtn() +
-    '<p class="note">書く前に、カード・現金タブに同じ日・同じ金額の行が無いか確かめます（あれば何も書かない）。' +
-    'レシートでも登録するなら、ここでは押さない。やめるときはこの画面を閉じるだけでよい（何も書き換えていません）。</p>');
-  function go(action, btn, busy) {
-    document.getElementById('reg').disabled = document.getElementById('skip').disabled = true;
-    var label = btn.textContent; btn.textContent = busy;
-    kApi(needsQ(nk, d, action)).then(function (r) {
-      if (!r.found) return needsNotFound();
-      try { localStorage.removeItem(NEEDS_NAME); } catch (e) {}
-      setTitle(action === 'register' ? '登録しました' : '済にしました');
-      kShow(card({ title: r.title, detail: r.detail }, 'over', false) + '<div class="ok">' +
-        (action === 'register' ? '明細タブとカードタブに1行ずつ入れました。取り消すときは PC の Claude に（取込と同じ「直前の1回を取り消す」）。'
-                               : 'カード通知タブの対応を「済」にしました。明日の朝のメールからは消えます。') + '</div>' + backBtn());
-    }).catch(function (err) {   // 書けなかった：理由を出して、もう一度押せるように
-      document.getElementById('reg').disabled = document.getElementById('skip').disabled = false;
-      btn.textContent = label;
-      document.getElementById('err').innerHTML = '<div class="warn">' + kEsc(err && err.message ? err.message : err) + '</div>';
+    '<button class="btn sub" id="change">分類・商品名・内容を変えて登録</button>' +
+    '<button class="btn sub" id="skip">登録しない（済にする）</button>' + backBtn() + REG_NOTE);
+  document.getElementById('reg').onclick = function () { regGo(nk, d, 'register', {}, this, '登録しています…'); };
+  document.getElementById('change').onclick = function () { showRegForm(nk, d); };
+  document.getElementById('skip').onclick = function () { regGo(nk, d, 'confirm', {}, this, '書き換えています…'); };
+}
+// 選ぶ・初めての店・ワンクリックを変えるときの画面
+function showRegForm(nk, d) {
+  var g = d.reg, isNew = g.mode === 'new';
+  setTitle(isNew ? '初めての店を登録' : '分類を選んで登録');
+  var f = '';
+  if (isNew) {
+    f += '<label class="f">登録名（利用先。例：ピザーラ、サンエー うえばる団地店）<input id="shop" type="text" maxlength="40" autocomplete="off" value="' + kEsc(g.shop) + '"></label>' +
+      '<div class="f">扱い（次からのこの店の通知）' +
+      regRadio('one', 'ワンクリック', '次から確認の画面で1回押すだけで、今回の分類で入れる') +
+      regRadio('pick', '選ぶ', '次からも毎回分類を選んで入れる') +
+      regRadio('receipt', 'レシート', 'ボタンを出さない。レシート・メールで品目ごとに登録する店（今回も登録しない）') + '</div>';
+  }
+  f += '<div id="catbox"><label class="f">大分類<select id="cat1"><option value="">選んでください</option>' +
+    (g.cats || []).map(function (c) { return '<option' + (c.c1 === g.cat1 ? ' selected' : '') + '>' + kEsc(c.c1) + '</option>'; }).join('') +
+    '</select></label><label class="f">小分類<select id="cat2"></select></label>' +
+    '<label class="f">商品名（空なら登録名）<input id="name" type="text" maxlength="60" autocomplete="off"></label>' +
+    '<label class="f">内容（カードタブの備考。例：風花クリスマス）<input id="note" type="text" maxlength="100" autocomplete="off"></label></div>';
+  var what = g.mode === 'one' ? '今回だけ、選んだ分類・商品名・内容で明細タブとカードタブに1行ずつ入れます（表の「' + g.cat1 + '／' + g.cat2 + '」は変えません）。' : g.what;
+  kShow(card({ title: d.title, detail: d.detail }, 'over', false) + '<p>' + kEsc(what) + '</p>' + f + '<div id="err"></div>' +
+    '<button class="btn" id="reg">登録する</button>' +
+    '<button class="btn sub" id="skip">登録しない（済にする）</button>' + backBtn() + REG_NOTE);
+  var c1 = document.getElementById('cat1'), c2 = document.getElementById('cat2');
+  function fill2() {
+    var hit = null;
+    (g.cats || []).forEach(function (c) { if (c.c1 === c1.value) hit = c; });
+    var list = hit ? hit.c2 : [];
+    c2.innerHTML = (list.length === 1 ? '' : '<option value="">選んでください</option>') +
+      list.map(function (x) { return '<option' + (x === g.cat2 && c1.value === g.cat1 ? ' selected' : '') + '>' + kEsc(x) + '</option>'; }).join('');
+  }
+  c1.onchange = fill2; fill2();
+  function mode() { var m = document.querySelector('input[name=mode]:checked'); return m ? m.value : ''; }
+  if (isNew) {
+    Array.prototype.forEach.call(document.querySelectorAll('input[name=mode]'), function (el) {
+      el.onchange = function () {
+        var rc = mode() === 'receipt';
+        document.getElementById('catbox').style.display = rc ? 'none' : '';
+        document.getElementById('reg').textContent = rc ? 'この店を表に足す（今回は登録しない）' : '登録する';
+      };
     });
   }
-  document.getElementById('reg').onclick = function () { go('register', this, '登録しています…'); };
-  document.getElementById('skip').onclick = function () { go('confirm', this, '書き換えています…'); };
+  document.getElementById('reg').onclick = function () {
+    var q = {}, m = isNew ? mode() : '';
+    if (isNew) {
+      q.shop = document.getElementById('shop').value.trim(); q.mode = m;
+      if (!q.shop) return regErr('登録名を入れてください');
+      if (!m) return regErr('扱い（ワンクリック・選ぶ・レシート）を選んでください');
+    }
+    if (m !== 'receipt') {
+      q.cat1 = c1.value; q.cat2 = c2.value;
+      if (!q.cat1 || !q.cat2) return regErr('大分類と小分類を選んでください');
+      q.name = document.getElementById('name').value.trim(); q.note = document.getElementById('note').value.trim();
+    }
+    regGo(nk, d, 'register', q, this, m === 'receipt' ? '表に足しています…' : '登録しています…');
+  };
+  document.getElementById('skip').onclick = function () { regGo(nk, d, 'confirm', {}, this, '書き換えています…'); };
+}
+function regRadio(v, label, note) {
+  return '<label class="r"><input type="radio" name="mode" value="' + v + '"><b>' + kEsc(label) + '</b><span>' + kEsc(note) + '</span></label>';
+}
+function regErr(msg) { document.getElementById('err').innerHTML = '<div class="warn">' + kEsc(msg) + '</div>'; }
+// 登録・済にするを呼ぶ。書けなかったら理由を出して、もう一度押せるように（入力は残す）
+function regGo(nk, d, action, extra, btn, busy) {
+  var btns = document.querySelectorAll('#main button.btn');
+  Array.prototype.forEach.call(btns, function (b) { b.disabled = true; });
+  var label = btn.textContent; btn.textContent = busy;
+  var q = needsQ(nk, d, action);
+  Object.keys(extra).forEach(function (k) { q[k] = extra[k]; });
+  kApi(q).then(function (r) {
+    if (!r.found) return needsNotFound();
+    try { localStorage.removeItem(NEEDS_NAME); } catch (e) {}
+    var msg;
+    if (action !== 'register') msg = 'カード通知タブの対応を「済」にしました。明日の朝のメールからは消えます。';
+    else if (!r.registered) msg = '「通知で登録する店」タブに「' + extra.shop + '」をレシートの店として足しました。この店の通知にはもうボタンを出しません（レシート・メールで登録してください）。';
+    else msg = (r.shopAdded ? '「通知で登録する店」タブに「' + r.wrote.shop + '」を足し、' : '') +
+      '明細タブとカードタブに1行ずつ入れました（' + r.wrote.cat1 + '／' + r.wrote.cat2 + '・商品名「' + r.wrote.name + '」' +
+      (r.wrote.note ? '・内容「' + r.wrote.note + '」' : '') + '）。取り消すときは PC の Claude に（取込と同じ「直前の1回を取り消す」）。';
+    setTitle(action !== 'register' ? '済にしました' : r.registered ? '登録しました' : '表に足しました');
+    kShow(card({ title: r.title, detail: r.detail }, 'over', false) + '<div class="ok">' + kEsc(msg) + '</div>' + backBtn());
+  }).catch(function (err) {
+    Array.prototype.forEach.call(btns, function (b) { b.disabled = false; });
+    btn.textContent = label;
+    regErr(err && err.message ? err.message : err);
+  });
 }
 // 対応が要るメールの［済にする］（呼ばずに出す。書くときにサーバーが鍵で照らす）
 function showMailDone(nk, info) {
