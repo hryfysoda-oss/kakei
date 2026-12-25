@@ -362,6 +362,7 @@ function regGo(nk, d, action, extra, btn, busy) {
     var msg;
     if (action !== 'register') msg = 'カード通知タブの対応を「済」にしました。明日の朝のメールからは消えます。';
     else if (!r.registered) msg = '「通知で登録する店」タブに「' + extra.shop + '」（英字 ' + r.key + '）をレシートの店として足しました。この店の通知にはもうボタンを出しません（レシート・メールで登録してください）。';
+    else if (r.already) msg = '前に押した分で、明細タブとカードタブにもう入っていました（' + r.wrote.cat1 + '／' + r.wrote.cat2 + '・利用先「' + r.wrote.shop + '」）。通知を「登録済み」にしました（二重には入れていません）。';
     else msg = (r.shopAdded ? '「通知で登録する店」タブに「' + r.wrote.shop + '」（英字 ' + r.key + '）を足し、' : '') +
       '明細タブとカードタブに1行ずつ入れました（' + r.wrote.cat1 + '／' + r.wrote.cat2 + '・商品名「' + r.wrote.name + '」' +
       (r.wrote.note ? '・内容「' + r.wrote.note + '」' : '') + '）。取り消すときは PC の Claude に（取込と同じ「直前の1回を取り消す」）。';
