@@ -253,21 +253,44 @@ var REG_NOTE = '<p class="note">書く前に、カード・現金タブとレシ
 function showRegister(nk, d) {
   if (d.reg.mode === 'pick' || d.reg.mode === 'new') return showRegForm(nk, d);
   setTitle('通知から登録しますか');
-  kShow(card({ title: d.title, detail: d.detail }, 'over', false) + '<p>' + kEsc(d.reg.what) + '</p><div id="err"></div>' +
+  kShow(card({ title: d.title, detail: d.detail }, 'over', false) + '<p>' + kEsc(d.reg.what) + '</p>' + branchBox(d.reg) + '<div id="err"></div>' +
     '<button class="btn" id="reg">' + kEsc(d.reg.btn) + '</button>' +
     '<button class="btn sub" id="change">分類・商品名・内容を変えて登録</button>' +
     '<button class="btn sub" id="skip">登録しない（済にする）</button>' + backBtn() + REG_NOTE);
-  document.getElementById('reg').onclick = function () { regGo(nk, d, 'register', {}, this, '登録しています…'); };
+  branchWire();
+  document.getElementById('reg').onclick = function () {
+    var q = {};
+    if (d.reg.needBranch && !(q.branch = branchValue())) return regErr('利用先（支店）を選ぶか入れてください');
+    regGo(nk, d, 'register', q, this, '登録しています…');
+  };
   document.getElementById('change').onclick = function () { showRegForm(nk, d); };
   document.getElementById('skip').onclick = function () { regGo(nk, d, 'confirm', {}, this, '書き換えています…'); };
 }
 // 選ぶ・初めての店・ワンクリックを変えるときの画面
+// 利用先（支店）を選ぶ欄（2026-12-25c。支店が決まらないときだけ。候補は回数の多い順で、一番多いものを選んでおく）
+function branchBox(g) {
+  if (!g.needBranch) return '';
+  return '<label class="f">利用先（支店）<select id="branch">' +
+    (g.branches || []).map(function (b, i) { return '<option' + (i === 0 ? ' selected' : '') + '>' + kEsc(b) + '</option>'; }).join('') +
+    '<option value="__new">新しい支店を入れる</option></select></label>' +
+    '<label class="f" id="branchNewBox" style="display:none">新しい支店の利用先（例：焼肉きんぐ 豊見城店）' +
+    '<input id="branchNew" type="text" maxlength="40" autocomplete="off"></label>';
+}
+function branchWire() {
+  var b = document.getElementById('branch');
+  if (b) b.onchange = function () { document.getElementById('branchNewBox').style.display = b.value === '__new' ? '' : 'none'; };
+}
+function branchValue() {
+  var b = document.getElementById('branch');
+  if (!b) return '';
+  return b.value === '__new' ? document.getElementById('branchNew').value.replace(/\s+/g, ' ').trim() : b.value;
+}
 function showRegForm(nk, d) {
   var g = d.reg, isNew = g.mode === 'new';
   setTitle(isNew ? '初めての店を登録' : '分類を選んで登録');
-  var f = '';
+  var f = branchBox(g);
   if (isNew) {
-    f += '<label class="f">英字の店名（通知の場所。支店の部分を消すと同じ店のどの支店にも効く。例：SAN-A）<input id="key" type="text" maxlength="60" autocomplete="off" autocapitalize="characters" value="' + kEsc(g.place) + '"></label>' +
+    f += '<label class="f">英字の店名（通知の場所。そのままがおすすめ。支店の部分を消すと別の支店にも当たり、そのたびに利用先を選ぶ画面になる）<input id="key" type="text" maxlength="60" autocomplete="off" autocapitalize="characters" value="' + kEsc(g.place) + '"></label>' +
       '<label class="f">登録名（利用先。例：ピザーラ、サンエー うえばる団地店）<input id="shop" type="text" maxlength="40" autocomplete="off" value="' + kEsc(g.shop) + '"></label>' +
       '<div class="f">扱い（次からのこの店の通知）' +
       regRadio('one', 'ワンクリック', '次から確認の画面で1回押すだけで、今回の分類で入れる') +
@@ -283,6 +306,7 @@ function showRegForm(nk, d) {
   kShow(card({ title: d.title, detail: d.detail }, 'over', false) + '<p>' + kEsc(what) + '</p>' + f + '<div id="err"></div>' +
     '<button class="btn" id="reg">登録する</button>' +
     '<button class="btn sub" id="skip">登録しない（済にする）</button>' + backBtn() + REG_NOTE);
+  branchWire();
   var c1 = document.getElementById('cat1'), c2 = document.getElementById('cat2');
   function fill2() {
     var hit = null;
@@ -311,6 +335,7 @@ function showRegForm(nk, d) {
       if (!q.shop) return regErr('登録名を入れてください');
       if (!m) return regErr('扱い（ワンクリック・選ぶ・レシート）を選んでください');
     }
+    if (g.needBranch && !(q.branch = branchValue())) return regErr('利用先（支店）を選ぶか入れてください');
     if (m !== 'receipt') {
       q.cat1 = c1.value; q.cat2 = c2.value;
       if (!q.cat1 || !q.cat2) return regErr('大分類と小分類を選んでください');
