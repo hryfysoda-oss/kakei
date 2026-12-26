@@ -4,9 +4,12 @@ var LIST_KEY_NAME = 'kakei_todo_k';
 // 前に読んだ一覧（開いたらまずこれを出し、新しい内容が届いたら差し替える。Apps Script の応答に数秒かかるため。2026-12-19c）
 var LAST_NAME = 'kakei_todo_last';
 var NEEDS_NAME = 'kakei_todo_needs';   // 要対応は別に取る（type=todoneeds。一覧と同時に呼んで、届いたら差し込む。2026-12-19d）。
-                                       // 前に読んだ要対応は出さない（対応すると変わるので紛らわしい。2026-12-20f ユーザー）。名前は消すときだけ使う
-var needsNow = null;                   // 今出している要対応 { needs, notes, stale }
+                                       // 同じ日に読んだものは「確かめています」を付けて先に出す（2026-12-26h ユーザー。12-20f の「出さない」を変えた：
+                                       // 押した行はすぐ消えるようになったため）
+var needsNow = null;                   // 今出している要対応 { needs, notes, at, stale（前に読んだもの）, todoIds }
 var listNow = null;                    // 今出している一覧（押した後は読み直さずにこれへ戻る。2026-12-26g）
+var listStale = false, listErr = '';   // listNow が前に読んだものか・最新を読めなかった理由
+var listAgain = false;                 // TODO.txt が作り直されていて一覧を読み直したか（1回だけ）
 var view = '';   // 今の画面（list・done）。届いた一覧は一覧の画面のときだけ出す
 var items = {};   // 済にするの鍵 → 行（一覧から押したときは、行を読み直さずに確認の画面を出す）
 var h = kHash();
@@ -35,36 +38,69 @@ function showList() {
   try { last = JSON.parse(localStorage.getItem(LAST_NAME) || 'null'); } catch (e) { last = null; }
   // 前に読んだ一覧は、同じ日に読んだものだけ出す（日が変わると今日・期限切れの欄が入れ替わるため。2026-12-20f ユーザー）
   if (last && !sameDay(last.at)) last = null;
-  needsNow = null; listNow = null;   // 要対応は届くまで読み込み中の枠
-  try { localStorage.removeItem(NEEDS_NAME); } catch (e) {}
+  var nd = needsLast();
+  needsNow = nd && sameDay(nd.at) ? { needs: nd.needs || [], notes: nd.notes || [], at: nd.at, stale: true } : null;   // 無ければ届くまで読み込み中の枠
+  listNow = last; listStale = !!last; listErr = ''; listAgain = false;
   if (last) render(last, true); else kShow('<p class="loading">読み込んでいます（数秒かかります）</p>');
-  kApi({ type: 'todolist', k: listKey, needs: '0' }).then(function (d) {
-    try { localStorage.setItem(LAST_NAME, JSON.stringify(d)); } catch (e) {}
-    listNow = d;
-    if (view === 'list') render(d, false);
-  }).catch(function (err) {
-    if (!last) return kError(err);
-    var s = document.getElementById('stale');
-    if (s) { s.className = 'warn'; s.textContent = '最新を読めませんでした（' + (err && err.message ? err.message : err) + '）。下は ' + last.at + ' の内容です。'; }
-  });
+  loadList();
   loadNeeds(false);
+}
+var listSeq = 0;   // 後から呼んだ方だけを出す
+function loadList() {
+  var seq = ++listSeq;
+  kApi({ type: 'todolist', k: listKey, needs: '0' }).then(function (d) {
+    if (seq !== listSeq) return;
+    try { localStorage.setItem(LAST_NAME, JSON.stringify(d)); } catch (e) {}
+    listNow = d; listStale = false; listErr = '';
+    if (view === 'list') render(d, false);
+    todoMoved();
+  }).catch(function (err) {
+    if (seq !== listSeq) return;
+    if (!listNow) { if (view === 'list') kError(err); return; }
+    listErr = err && err.message ? err.message : String(err); listStale = true;
+    var s = document.getElementById('stale');
+    if (view === 'list' && s) { s.className = 'warn'; s.textContent = staleText(listNow); }
+  });
+}
+function staleText(d) {
+  return listErr ? '最新を読めませんでした（' + listErr + '）。下は ' + d.at + ' の内容です。' : '最新を読み込んでいます（下は ' + d.at + ' に読んだ内容）';
+}
+// 一覧は覚えた場所の TODO.txt を直接開くので、要対応が見つけた TODO.txt と違えば（作り直された）、一覧を1回だけ読み直す（2026-12-26h）
+function todoMoved() {
+  if (listAgain || listStale || !listNow || !listNow.todoIds || !needsNow || !needsNow.todoIds) return;
+  if (listNow.todoIds.slice().sort().join() === needsNow.todoIds.slice().sort().join()) return;
+  listAgain = true; loadList();
+}
+// 前に読んだ要対応（この端末に覚える）
+function needsLast() { try { return JSON.parse(localStorage.getItem(NEEDS_NAME) || 'null'); } catch (e) { return null; } }
+function needsSave(o) { try { localStorage.setItem(NEEDS_NAME, JSON.stringify(o)); } catch (e) { try { localStorage.removeItem(NEEDS_NAME); } catch (e2) {} } }
+function dropLastNeed(nk) {   // 対応が終わった行は、覚えた分からも消す
+  var nd = needsLast();
+  if (!nd || !nd.needs) return;
+  nd.needs = nd.needs.filter(function (x) { return x.d !== nk; });
+  needsSave(nd);
 }
 var needsSeq = 0;   // 後から呼んだ方だけを出す
 function loadNeeds(quiet) {
   var seq = ++needsSeq;
   kApi({ type: 'todoneeds', k: listKey }).then(function (n) {
     if (seq !== needsSeq) return;
-    needsNow = { needs: n.needs || [], notes: n.notes || [], stale: false };
+    var now = new Date(), at = (now.getMonth() + 1) + '/' + now.getDate() + ' ' + ('0' + now.getHours()).slice(-2) + ':' + ('0' + now.getMinutes()).slice(-2);
+    needsNow = { needs: n.needs || [], notes: n.notes || [], at: at, stale: false, todoIds: n.todoIds };
+    needsSave({ at: at, notes: needsNow.notes, needs: needsNow.needs.filter(function (x) { return !jobByKey(x.d, 'ok'); }) });
     if (view === 'list') renderNeeds();
+    todoMoved();
   }).catch(function (err) {
     if (quiet || seq !== needsSeq) return;   // 書いた後の読み直しの失敗は、今の表示のまま
-    needsNow = { needs: [], notes: ['要対応を読めませんでした（' + (err && err.message ? err.message : err) + '）。「読み込み直す」で'], stale: false };
+    var why = '読めませんでした（' + (err && err.message ? err.message : err) + '）。';
+    if (needsNow && needsNow.stale) needsNow.err = '要対応の最新を' + why + '下は ' + needsNow.at + ' に読んだ内容です。「読み込み直す」で';
+    else needsNow = { needs: [], notes: ['要対応を' + why + '「読み込み直す」で'], stale: false };
     if (view === 'list') renderNeeds();
   });
 }
 // 押した後（2026-12-26g）：一覧から来たときは、読み直さずに一覧へ戻る。メールから来たときは、受け付けたことだけ出す
 function afterPress(t, x) {
-  if (listKey && listNow) { view = 'list'; setTitle('家計 TODO'); return render(listNow, false); }
+  if (listKey && listNow) { view = 'list'; setTitle('家計 TODO'); return render(listNow, listStale); }
   setTitle('受け付けました');
   kShow(card({ title: t, detail: x }, 'over', false) + '<p>裏で書いています。結果は上に出ます。</p>' +
     '<p class="note">次の操作へ進んでも、この画面を閉じてもよい（書き込みは続きます。できたかは、次に家計の画面を開いたときに確かめて出します）。</p>' + backBtn());
@@ -78,8 +114,9 @@ function busyNow(k) {
 }
 kJobs.onEnd = function (j) {
   if (j.s === 'ok' && j.kind === 'todo') dropLastItem(j.k);   // 前に読んだ一覧から済にした行だけ消す（2026-12-20a）
+  if ((j.s === 'ok' || j.s === 'none') && j.kind !== 'todo') dropLastNeed(j.k);
   if (view !== 'list') return;
-  if (j.kind === 'todo') { if (j.s !== 'ok' && listNow) render(listNow, false); return; }   // できなかった行を一覧に戻す
+  if (j.kind === 'todo') { if (j.s !== 'ok' && listNow) render(listNow, listStale); return; }   // できなかった行を一覧に戻す
   renderNeeds();
   if (j.s !== 'ng' && !kJobs.list.some(function (x) { return x.s === 'run'; })) loadNeeds(true);   // 全部終わったら要対応を静かに読み直す
 };
@@ -114,10 +151,11 @@ function renderNeeds() {
   if (!needsNow) {
     out.push('<p class="loading">要対応を読み込んでいます（数秒かかります）</p>');
   } else {
+    if (needsNow.err) out.push('<div class="warn">' + kEsc(needsNow.err) + '</div>');
     needsNow.notes.forEach(function (n) { out.push('<div class="warn">' + kEsc(n) + '</div>'); });
     var needs = needsNow.needs.filter(function (x) { return !jobHides(x.d); });
     if (needs.length) {
-      out.push('<div class="sec">■ 要対応 ' + needs.length + '件' + (needsNow.stale ? '（前に読んだもの。読み直しています…）' : '') + '</div>');
+      out.push('<div class="sec">■ 要対応 ' + needs.length + '件' + (needsNow.stale && !needsNow.err ? '（' + kEsc(needsNow.at) + ' に読んだもの。確かめています…）' : '') + '</div>');
       needs.forEach(function (x) {
         out.push('<div class="card over"><div class="t">' + kEsc(x.title) + '</div>' +
           (x.detail ? '<div class="d">' + kEsc(x.detail) + '</div>' : '') +
@@ -126,6 +164,8 @@ function renderNeeds() {
       });
     } else if (!needsNow.stale) {
       out.push('<p class="note">要対応はありません</p>');
+    } else if (!needsNow.err) {
+      out.push('<p class="loading">要対応を確かめています（' + kEsc(needsNow.at) + ' に読んだときの残りはありません）</p>');
     }
   }
   el.innerHTML = out.join('');
@@ -134,7 +174,7 @@ function renderNeeds() {
 function render(d, stale) {
   items = {};
     var out = ['<div id="list"></div>'];
-    out.push(stale ? '<p class="loading" id="stale">最新を読み込んでいます（下は ' + kEsc(d.at) + ' に読んだ内容）</p>' : '');
+    out.push(stale ? '<p class="' + (listErr ? 'warn' : 'loading') + '" id="stale">' + kEsc(staleText(d)) + '</p>' : '');
     (d.notes || []).forEach(function (n) { out.push('<div class="warn">' + kEsc(n) + '</div>'); });
     function sec(title, arr, cls) {
       arr = arr.filter(function (it) { return !jobHides(it.d); });
@@ -436,6 +476,7 @@ function showRecheck(nk, info) {
     var btn = this; btn.disabled = true; btn.textContent = '確かめています…';
     kApi({ type: 'needsdone', format: 'json', action: 'confirm', k: nk, s: 'b', act: 'recheck', tab: info.tab }).then(function (r) {
       var left = r.problems || [];
+      if (!left.length) dropLastNeed(nk);
       setTitle(left.length ? 'まだ止まっています' : '直っていました');
       kShow(card({ title: info.t, detail: info.x }, 'over', false) +
         (left.length ? '<div class="warn">まだ止まっています：<br>' + left.map(kEsc).join('<br>') + '</div>'
