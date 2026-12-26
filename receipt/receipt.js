@@ -5,7 +5,20 @@ var PC = '<p>PC の Claude に「レシートの確認待ちを進めて」と�
 
 function setTitle(t) { document.getElementById('h').textContent = t; document.title = t; }
 
+// 裏で取り込む（../jobs.js。2026-12-26g）。結果はこの画面の上と、メール「家計：レシートを取り込みました」で分かる
+function busy() {
+  setTitle('取り込んでいます');
+  kShow('<p>裏で取り込んでいます（20秒〜1分ほど）。終わるとここに結果が出ます。</p>' +
+    '<p class="note">この画面は閉じてもよい（取り込みは続き、結果はメールでも届きます）。</p>');
+}
+kJobs.onEnd = function (j) {
+  if (j.k !== h.k) return;
+  if (!j.r || !j.r.title) { setTitle(j.s === 'ng' ? 'できていません' : '終わっています'); return kShow('<p>上の内容を確かめてください。</p>'); }
+  setTitle(j.r.title);
+  kShow('<div class="card">' + j.r.html + '</div>');   // html は Apps Script 側でエスケープ済み（receipt_ok.js roRun_）
+};
 function show() {
+  if (h.k && jobByKey(h.k, 'run')) return busy();
   if (!h.k) { setTitle('リンクが正しくありません'); kShow('<p>メールの［取り込む］から開いてください。</p>'); return; }
   kApi({ type: 'receiptok', format: 'json', k: h.k }).then(function (d) {
     if (!d.found) { setTitle('見つかりません'); kShow('<p>もう取り込んだか、新しい案に置き換わったようです。</p>'); return; }
@@ -28,13 +41,10 @@ function show() {
     out.push('<p class="note">やめるときは、この画面を閉じるだけでよい（何も書き換えていません）。</p>');
     kShow(out.join(''));
     document.getElementById('go').onclick = function () {
-      this.disabled = true; this.textContent = '取り込んでいます…（1分ほど）';
-      kApi({ type: 'receiptok', format: 'json', action: 'confirm', k: h.k }).then(function (r) {
-        setTitle(r.found ? r.title : '見つかりません');
-        // html は Apps Script 側でエスケープ済み（receipt_ok.js roRun_）
-        kShow(r.found ? '<div class="card">' + r.html + '</div>' : '<p>もう取り込んだようです。</p>');
-      }).catch(kError);
+      jobStart({ k: h.k, kind: 'receipt', q: { type: 'receiptok', format: 'json', action: 'confirm', k: h.k }, t: 'レシート ' + d.receipts + '件' });
+      busy();
     };
   }).catch(kError);
 }
+jobsInit();
 show();

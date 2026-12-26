@@ -1,6 +1,6 @@
 家計の画面（GitHub Pages：https://hryfysoda-oss.github.io/kakei/。公開のリポジトリ hryfysoda-oss/kakei）
 ================================================================
-・中身：todo/（TODO の一覧・済にする・要対応の対応）、receipt/（レシートの案の［取り込む］）、共通の style.css・common.js・config.js。
+・中身：todo/（TODO の一覧・済にする・要対応の対応）、receipt/（レシートの案の［取り込む］）、共通の style.css・common.js・jobs.js（書き込みを裏で送る）・config.js。
 ・データは日別支出の Apps Script（gas\日別支出\）が JSON で返す。ここに TODO の中身・鍵・token を置かない（公開される）。
 ・仕様は ツール\家計\仕様書.txt「■ 家計の画面」。このファイル（README.txt）も公開される。
 
