@@ -214,6 +214,7 @@ function showNeedsDone(nk) {
   // 銀行：一覧・リンクが行の識別子と画面に出すものを持っていれば、Apps Script を呼ばずに出す（2026-12-20c。
   // まだ要対応か・どの行かは、書くときに銀行の Web アプリがロックの中で確かめる）
   var info = needsInfo(nk), s = info && info.s ? info.s : '';
+  if (s === 'mb') return showMailBody(nk, info || {});                                // メールの本文（2026-12-26c）
   if (s === 'm') return showMailDone(nk, info || {});                                  // 対応が要るメール（2026-12-20h）
   if (s === 'b' && info.act === 'recheck' && info.tab) return showRecheck(nk, info);   // 残高の式の止まり（2026-12-20h）
   if (s === 'b' && info.rec && info.kind && (info.act === 'done' || (info.act === 'fill' && info.form && info.form.side))) {
@@ -379,8 +380,12 @@ function showMailDone(nk, info) {
   setTitle('このメールを済にしますか');
   kShow(card({ title: info.t, detail: info.x }, 'over', false) + '<p>対応が済んだものとして要対応から外します（メールそのものは変えません）。</p>' +
     '<div id="err"></div><button class="btn" id="go">済にする</button>' +
-    (info.u ? '<a class="btn sub" href="' + kEsc(info.u) + '" target="_blank" rel="noopener">Gmail で開く</a>' : '') + backBtn() +
+    '<button class="btn sub" id="bodybtn">本文を見る</button><div id="mailbody"></div>' + backBtn() +
     '<p class="note">やめるときはこの画面を閉じるだけでよい（何も書き換えていません）。</p>');
+  document.getElementById('bodybtn').onclick = function () {
+    this.style.display = 'none';
+    mailBodyLoad({ type: 'needsdone', format: 'json', action: 'body', k: nk, s: 'm' });
+  };
   document.getElementById('go').onclick = function () {
     var btn = this; btn.disabled = true; btn.textContent = '書き換えています…';
     kApi({ type: 'needsdone', format: 'json', action: 'confirm', k: nk, s: 'm' }).then(function (r) {
@@ -392,6 +397,27 @@ function showMailDone(nk, info) {
       document.getElementById('err').innerHTML = '<div class="warn">' + kEsc(err && err.message ? err.message : err) + '</div>';
     });
   };
+}
+// メールの本文（文字だけ）を出す（2026-12-26c ユーザー：Gmail で開くは PC〔Thunderbird〕・スマホでうまくいかない）
+function showMailBody(nk, info) {
+  setTitle('メールの本文');
+  kShow(card({ title: info.t, detail: info.x }, 'over', false) + '<div id="mailbody"></div>' + backBtn());
+  mailBodyLoad({ type: 'needsdone', format: 'json', action: 'body', k: nk, s: 'mb', id: info.id || '' });
+}
+function mailBodyLoad(q) {
+  var box = document.getElementById('mailbody');
+  box.innerHTML = '<p class="note">本文を読んでいます…</p>';
+  kApi(q).then(function (r) {
+    if (!r.found) { box.innerHTML = '<div class="warn">メールが見つかりません（消したか、もう要対応ではありません）。</div>'; return; }
+    var text = kEsc(r.body).replace(/https?:\/\/[^\s<>"']+/g, function (u) {
+      var raw = u.replace(/&amp;/g, '&'), host = (raw.match(/^https?:\/\/([^\/?#]+)/) || [])[1] || 'リンク';
+      return '<a href="' + u + '" target="_blank" rel="noopener noreferrer">' + kEsc(host) + ' のリンク</a>';
+    });
+    box.innerHTML = '<div class="mailhead">' + kEsc(r.date) + '　' + kEsc(r.from) + '<br><b>' + kEsc(r.subject) + '</b></div>' +
+      '<div class="mailbody">' + text + '</div>' + (r.cut ? '<p class="note">長いので最初の12,000字だけ出しています。</p>' : '');
+  }).catch(function (err) {
+    box.innerHTML = '<div class="warn">' + kEsc(err && err.message ? err.message : err) + '</div>';
+  });
 }
 // 残高の式の止まりの［確かめ直す］：そのタブの止まりだけ見直す（シートは変えない）
 function showRecheck(nk, info) {

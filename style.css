@@ -49,3 +49,7 @@ label.r input { position: absolute; left: 12px; top: 13px; width: 18px; height: 
 label.r b { display: block; font-size: 16px; color: #202124; }
 label.r span { display: block; font-size: 13px; color: #5f6368; }
 label.r:has(input:checked) { border-color: #1a73e8; background: #e8f0fe; }
+/* メールの本文（2026-12-26c） */
+.mailhead { margin: 12px 0 6px; font-size: 13px; color: #555; }
+.mailbody { white-space: pre-wrap; word-break: break-word; background: #fff; border: 1px solid #e0e0e0; border-radius: 8px;
+  padding: 10px 12px; font-size: 14px; line-height: 1.6; }
