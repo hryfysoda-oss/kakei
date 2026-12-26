@@ -332,7 +332,8 @@ function showRegForm(nk, d) {
     if (isNew) {
       q.shop = document.getElementById('shop').value.trim(); q.mode = m;
       q.key = document.getElementById('key').value.replace(/\s+/g, ' ').trim().toUpperCase();
-      if (q.key.length < 3 || String(g.place).toUpperCase().indexOf(q.key) < 0) return regErr('英字の店名は、通知の場所「' + g.place + '」の一部（3文字以上）にしてください');
+      var pl = String(g.place).toUpperCase();   // 場所の全部なら2文字以下でもよい（2026-12-26f）
+      if (q.key !== pl && (q.key.length < 3 || pl.indexOf(q.key) < 0)) return regErr('英字の店名は、通知の場所「' + g.place + '」の一部（3文字以上）にしてください');
       if (!q.shop) return regErr('登録名を入れてください');
       if (!m) return regErr('扱い（ワンクリック・選ぶ・レシート）を選んでください');
     }
